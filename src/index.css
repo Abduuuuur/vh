@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Définition des couleurs personnalisées pour Tailwind v4 */
+@theme {
+  --color-fs-umi-orange: rgb(247, 148, 30);
+  --color-fs-umi-blue: rgb(20, 119, 171);
+  --color-fs-umi-dark: rgb(24, 27, 29);
+}
+
+@layer base {
+  :root {
+    --bg-primary: 255 255 255;
+    --bg-secondary: 248 250 252;
+    --text-primary: 24 27 29;
+    --text-secondary: 71 85 105;
+  }
+
+  .dark {
+    --bg-primary: 24 27 29;
+    --bg-secondary: 15 23 42;
+    --text-primary: 241 245 249;
+    --text-secondary: 148 163 184;
+  }
+
+  body {
+    background-color: rgb(var(--bg-primary));
+    color: rgb(var(--text-primary));
+    transition: background-color 0.3s, color 0.3s;
+  }
+}
