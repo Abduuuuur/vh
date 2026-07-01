@@ -160,14 +160,13 @@ const Statistiques = () => {
 >
   <option value="">-- Choisir un enseignant --</option>
   {enseignants.map(e => {
-    // 🟢 On récupère l'ID réel d'authentification (user.id) s'il existe, sinon l'ID de l'enseignant
-    const targetId = e.user ? e.user.id : e.id;
-    return (
-      <option key={e.id} value={targetId}>
-        {e.user ? `Prof. ${e.user.last_name} ${e.user.first_name}` : `Enseignant #${e.id}`} ({e.grade})
-      </option>
-    );
-  })}
+  // 🟢 UTILISEZ e.id (l'ID de l'objet Enseignant) au lieu de e.user.id
+  return (
+    <option key={e.id} value={e.id}>
+      {e.user ? `Prof. ${e.user.last_name} ${e.user.first_name}` : `Enseignant #${e.id}`} ({e.grade})
+    </option>
+  );
+})}
 </select>
 
         {loadingIndiv && (
@@ -199,7 +198,7 @@ const Statistiques = () => {
                 <h3 className={`font-semibold ${textPrimary} mb-2`}>Cours assurés :</h3>
                 <div className="flex flex-wrap gap-2">
                   {statsIndividuelles.cours.map((c, idx) => (
-                    <span key={idx} className="px-2 py-1 bg-gray-100 dark:bg-gray-800 rounded-full text-xs">{c}</span>
+                    <span key={idx} className="px-2 py-1 bg-gray-100 dark:bg-black-800 rounded-full text-xs">{c}</span>
                   ))}
                 </div>
               </div>

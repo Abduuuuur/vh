@@ -1,7 +1,7 @@
 from django.shortcuts import render
 from rest_framework_simplejwt.views import TokenObtainPairView
 from .serializers import CustomTokenObtainPairSerializer, SalleSerializer, EtudiantSerializer, ModuleSerializer, AffectationSerializer, FiliereSerializer, CoursSerializer, EnseignantSerializer  
-from .models import Filiere, Cours, Enseignant, HistoriqueVolume,Module, Affectation, Seance, Etudiant, Salle
+from .models import Filiere, Cours, Enseignant, JourFerie, HistoriqueVolume,Module, Affectation, Seance, Etudiant, Salle
 import calendar
 from django.http import HttpResponse
 from django.conf import settings  # 👈 AJOUTE CETTE LIGNE
@@ -23,6 +23,8 @@ import os
 import json
 from rest_framework.permissions import AllowAny
 import io
+from datetime import timedelta
+from django.db.models.functions import Substr, Cast
 
 User = get_user_model()
 
@@ -93,7 +95,7 @@ class EnseignantViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     
     # Indique à Django de chercher le profil via l'ID de son compte User lié (Requis pour React)
-    lookup_field = 'user__id'
+    lookup_field = 'pk'
 
     def create(self, request, *args, **kwargs):
         """
@@ -114,25 +116,41 @@ class EnseignantViewSet(viewsets.ModelViewSet):
                 if User.objects.filter(email=email).exists():
                     return Response({"error": "Un utilisateur avec cet email existe déjà."}, status=status.HTTP_400_BAD_REQUEST)
                 
-                user = User.objects.create_user(
-                    username=email,
+                # 1. Création de l'utilisateur avec le rôle explicite
+                user = User(
                     email=email,
+                    username=email,
                     first_name=user_data.get('first_name', ''),
-                    last_name=user_data.get('last_name', ''),
-                    password=user_data.get('password', 'Password123!')
+                    last_name=user_data.get('last_name', '')
                 )
+                user.set_password(user_data.get('password', 'Password123!'))
+                user.role = 'enseignant' # Assurez-vous d'utiliser la valeur EXACTE définie dans ROLE_CHOICES
+                user.save()
                 
+                # 3. Création du profil enseignant lié
                 enseignant = Enseignant.objects.create(
                     user=user,
                     grade=grade,
                     charge_statutaire=int(charge_statutaire)
                 )
+                if not enseignant.id:
+                    raise Exception("L'objet Enseignant n'a pas pu être sauvegardé.")
                 
                 serializer = self.get_serializer(enseignant)
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
                 
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    def destroy(self, request, *args, **kwargs):
+        # On récupère l'instance par sa clé primaire (pk)
+        instance = self.get_object() 
+        
+        # On supprime l'utilisateur lié
+        user = instance.user
+        instance.delete() # Supprime l'Enseignant
+        user.delete()     # Supprime le User
+        
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=False, methods=['get'], url_path='mon-espace')
     def mon_espace(self, request):
@@ -194,12 +212,12 @@ class EnseignantViewSet(viewsets.ModelViewSet):
             )
 
     @action(detail=True, methods=['get'], url_path='statistiques')
-    def statistiques_enseignant(self, request, user__id=None):
+    def statistiques_enseignant(self, request, pk=None):  # 🟢 Remplacez user__id par pk
         """
-        Calcul dynamique des statistiques de charge globales pour un enseignant précis via son ID.
-        Accessible via : GET /api/enseignants/<user_id>/statistiques/
+        Calcul dynamique des statistiques de charge globales pour un enseignant précis.
         """
-        enseignant = self.get_object()
+        # self.get_object() utilise automatiquement le 'pk' fourni dans l'URL
+        enseignant = self.get_object() 
 
         cm = Affectation.objects.filter(enseignant=enseignant, type_seance='CM').aggregate(Sum('heures_attribuees'))['heures_attribuees__sum'] or 0
         td = Affectation.objects.filter(enseignant=enseignant, type_seance='TD').aggregate(Sum('heures_attribuees'))['heures_attribuees__sum'] or 0
@@ -443,25 +461,21 @@ class MesCoursEnseignantView(APIView):
         for aff in affectations:
             c_id = aff.cours.id
             if c_id not in cours_dict:
-                # 🌟 CORRECTION ICI AUSSI : Ajout de 'nom_cours' en priorité absolue
-                nom_cours = getattr(aff.cours, 'nom_cours', getattr(aff.cours, 'intitule', getattr(aff.cours, 'nom', 'Cours sans nom')))
+                # 🟢 CORRECTION : Accès direct à nom_cours (car il existe réellement)
+                nom_cours = aff.cours.nom_cours 
                 
-                # Gestion du semestre
-                semestre = getattr(aff.cours, 'semestre', 'S1')
-                if hasattr(semestre, 'nom'):
-                    semestre = semestre.nom
-                elif hasattr(semestre, 'libelle'):
-                    semestre = semestre.libelle
+                # 🟢 CORRECTION : Accès direct au semestre (votre modèle Cours a un champ 'semestre')
+                semestre = aff.cours.semestre 
 
                 cours_dict[c_id] = {
                     "id": c_id,
-                    "code": getattr(aff.cours, 'code', f"INF{c_id}"),
-                    "intitule": nom_cours,
+                    "code": getattr(aff.cours, 'code', f"INF{c_id}"), # Gardez le getattr pour le code s'il est optionnel
+                    "intitule": nom_cours, # On utilise le nom réel
                     "cm": 0,
                     "td": 0,
                     "tp": 0,
                     "total": 0,
-                    "semestre": str(semestre)
+                    "semestre": semestre # On utilise la valeur réelle
                 }
             
             # Agrégation des volumes horaires
@@ -612,70 +626,56 @@ class CalendrierEnseignantView(APIView):
         return Response({"holidays": holidays, "courseEvents": course_events}, status=status.HTTP_200_OK)
 
 
+# Dans views.py
 class CalendrierEtudiantView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self, request, *args, **kwargs):
-        try:
-            etudiant = Etudiant.objects.select_related('filiere').get(user=request.user)
-        except Etudiant.DoesNotExist:
-            return Response({"error": "Profil étudiant introuvable."}, status=status.HTTP_404_NOT_FOUND)
-
-        filiere_etudiant = etudiant.filiere
-        semestre_etudiant = getattr(etudiant, 'semestre', 'S3') 
-
-        today = date.today()
-        year = int(request.query_params.get('year', today.year))
-        month = int(request.query_params.get('month', today.month))
-
-        holidays = get_cached_holidays(year)
-
-        seances = Seance.objects.filter(
-            affectation__cours__filiere=filiere_etudiant,
-            affectation__cours__semestre=semestre_etudiant,
-            date_debut_validite__lte=date(year, month, calendar.monthrange(year, month)[1]),
-            date_fin_validite__gte=date(year, month, 1)
-        ).select_related('affectation__cours', 'affectation__enseignant__user')
-
-        course_events = {}
-        num_days = calendar.monthrange(year, month)[1]
+    def get(self, request):
+        etudiant = request.user.etudiant_profile
+        # Récupérer la date de début de semaine depuis les query params
+        # Format attendu : YYYY-MM-DD
+        start_date_str = request.query_params.get('start_date') 
         
-        # 🟢 CORRECTION : Ajout de Samedi (6) et Dimanche (7) pour éviter le plantage sur le mapping des jours
-        jours_label = {1: "Lundi", 2: "Mardi", 3: "Mercredi", 4: "Jeudi", 5: "Vendredi", 6: "Samedi", 7: "Dimanche"}
+        if not start_date_str:
+            return Response({"courseEvents": {}, "holidays": {}})
 
-        for day in range(1, num_days + 1):
-            current_date = date(year, month, day)
-            date_str = current_date.strftime("%Y-%m-%d")
-            django_weekday = current_date.weekday() + 1 
+        start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
+        
+        # Liste des 5 jours de la semaine (Lundi au Vendredi)
+        week_dates = [start_date + timedelta(days=i) for i in range(5)]
+        
+        courseEvents = {}
 
+        # Pour chaque jour de la semaine, chercher les séances correspondantes
+        for date_obj in week_dates:
+            day_of_week = date_obj.isoweekday() # 1=Lundi, ..., 5=Vendredi
+            date_str = date_obj.strftime('%Y-%m-%d')
+            
+            # On cherche les séances qui correspondent à ce jour de la semaine
+            # ET qui sont dans la période de validité
+            seances = Seance.objects.filter(
+                affectation__cours__filiere=etudiant.filiere,
+                jour_semaine=day_of_week,
+                date_debut_validite__lte=date_obj,
+                date_fin_validite__gte=date_obj,
+                est_annulee=False
+            )
+            
             for s in seances:
-                if s.jour_semaine == django_weekday and s.date_debut_validite <= current_date <= s.date_fin_validite:
-                    if date_str in holidays:
-                        continue  
+                if date_str not in courseEvents:
+                    courseEvents[date_str] = []
+                
+                courseEvents[date_str].append({
+                    "title": s.affectation.cours.nom_cours,
+                    "type": s.affectation.type_seance,
+                    "horaire": s.get_creneau_display(),
+                    "salle": s.salle,
+                    "enseignant": s.affectation.enseignant.user.last_name
+                })
 
-                    if date_str not in course_events:
-                        course_events[date_str] = []
+        return Response({"courseEvents": courseEvents, "holidays": {}})
 
-                    horaire_display = dict(Seance.SLOTS).get(s.creneau, "08:30-10:00")
-                    cours_obj = s.affectation.cours
-                    ens_obj = s.affectation.enseignant
-
-                    prof_name = "Non assigné"
-                    if ens_obj and ens_obj.user:
-                        prof_name = f"Pr. {ens_obj.user.last_name.upper()} {ens_obj.user.first_name[0]}."
-
-                    nom_cours = getattr(cours_obj, 'nom_cours', getattr(cours_obj, 'intitule', 'Cours'))
-
-                    course_events[date_str].append({
-                        "matiere": nom_cours,
-                        "type": s.affectation.type_seance.upper() if s.affectation and s.affectation.type_seance else "COURS",
-                        "salle": s.salle if s.salle else "En ligne",
-                        "prof": prof_name,
-                        "horaire": horaire_display,
-                        "jour_nom": jours_label.get(django_weekday)
-                    })
-
-        return Response({"holidays": holidays, "courseEvents": course_events}, status=status.HTTP_200_OK)
+        
 class InscriptionEtudiantView(APIView):
     # Sécurité : Seuls les admins ou les chefs de département connectés peuvent y accéder
     permission_classes = [IsAuthenticated] 
@@ -842,12 +842,15 @@ class EtudiantAdminViewSet(ModelViewSet):
             # Récupérer tous les cours prévus pour sa filière et son semestre actuel
             cours_semestre = Cours.objects.filter(filiere=etudiant.filiere, semestre=etudiant.semestre)
             
+            
+
             liste_modules = []
             for c in cours_semestre:
                 liste_modules.append({
-                    "code": getattr(c, 'code_module', f"MOD-{c.id}"),
+        # Remplacez 'code_module' par le champ réel ou utilisez le nom du cours
+                    "code": getattr(c, 'nom_cours', f"MOD-{c.id}"), 
                     "intitule": c.nom_cours
-                })
+            })
 
             payload = {
                 "nom_complet": f"{etudiant.user.first_name} {etudiant.user.last_name}".strip() or etudiant.user.username,
@@ -868,6 +871,7 @@ class EtudiantAdminViewSet(ModelViewSet):
     # 🔵 NOUVELLE ACTION : EMPLOI DU TEMPS
     @action(detail=False, methods=['get'], url_path='emploi-du-temps')
     def emploi_du_temps(self, request):
+        
         start_date = request.query_params.get('start')
         end_date = request.query_params.get('end')
         
@@ -1030,6 +1034,29 @@ class PDFEmploiDuTemps(FPDF):
                 else:
                     self.cell(col_w_j, row_height, "", border=1)
             self.ln(row_height)
+    def generate_pdf_view(request):
+    # Récupération des données envoyées par le front
+        emploi_data_front = request.data.get('emploi_data') # C'est le scheduleWeek
+        etudiant_data = {...} # Récupérez les infos de l'étudiant
+        
+        # Transformation de la structure "jours -> horaires" vers une liste plate
+        formatted_emploi = []
+        for jour, horaires in emploi_data_front.items():
+            for horaire, details in horaires.items():
+                formatted_emploi.append({
+                    "jour": jour,
+                    "horaire": horaire,
+                    "module": details['matiere'],
+                    "type": details['type'],
+                    "salle": details['salle'],
+                    "prof": details['enseignant']
+                })
+                
+        # Appel de votre classe FPDF
+        pdf = PDFEmploiDuTemps(etudiant_data, formatted_emploi)
+        pdf.add_page()
+        pdf.info_etudiant()
+        pdf.tableau_emploi()
 
 
 @api_view(['POST', 'GET'])
@@ -1091,15 +1118,12 @@ def generer_emploi_pdf(request):
     pdf.tableau_emploi()
     
     # Récupération des octets bruts du PDF
-    pdf_bytes = pdf.output()  # Avec fpdf2, appeler output() sans arguments retourne les bytes bruts si dest n'est pas utilisé
+    pdf_bytes = pdf.output(dest='S') 
 
-    # 3. CONSTRUIRE LA RÉPONSE BINAIRE INALTÉRABLE
     filename = f"emploi_{etudiant['filiere']}_{etudiant['semestre']}.pdf"
     
-    response = HttpResponse(bytes(pdf_bytes), content_type='application/pdf')
+    response = HttpResponse(pdf_bytes, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
-    response['Content-Length'] = len(pdf_bytes)
-    
     return response
 
 class SalleViewSet(viewsets.ModelViewSet):
@@ -1108,15 +1132,18 @@ class SalleViewSet(viewsets.ModelViewSet):
 
 
 class StatistiquesVolumeHoraire(APIView):
+    permission_classes = [IsAuthenticated]
     def get(self, request):
-        # On regroupe les heures par année universitaire
-        data = Affectation.objects.values('annee_universitaire') \
-            .annotate(volume=Sum('heures_attribuees')) \
-            .order_by('annee_universitaire')
+        # On prend les 4 premiers caractères ("2026") et on les transforme en entier
+        data = Affectation.objects.annotate(
+            annee_debut=Cast(Substr('annee_universitaire', 1, 4), output_field=models.IntegerField())
+        ).values('annee_debut') \
+         .annotate(volume=Sum('heures_attribuees')) \
+         .order_by('annee_debut')
         
-        # Formatage pour correspondre à votre frontend : {annee, volume}
+        # Formatage pour le frontend
         formatted_data = [
-            {'annee': item['annee_universitaire'], 'volume': item['volume']} 
+            {'annee': item['annee_debut'], 'volume': item['volume']} 
             for item in data
         ]
         return Response(formatted_data)

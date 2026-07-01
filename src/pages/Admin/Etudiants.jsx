@@ -138,40 +138,45 @@ const Etudiants = () => {
     }
 
     setError('');
-    try {
-      if (formData.id) {
-        const response = await authenticatedFetch(`http://127.0.0.1:8000/api/etudiants/${formData.id}/`, {
-          method: 'PUT',
-          body: JSON.stringify(formData)
-        });
-
-        if (response.ok) {
-          showNotif('Étudiant modifié avec succès', 'success');
-          await fetchEtudiants();
-          closeModal();
-        } else {
-          const errData = await response.json();
-          setError(JSON.stringify(errData) || "Erreur lors de la modification.");
-        }
-      } else {
-        const response = await authenticatedFetch('http://127.0.0.1:8000/api/etudiants/', {
-          method: 'POST',
-          body: JSON.stringify(formData)
-        });
-
-        if (response.ok) {
-          showNotif('Étudiant inscrit avec succès', 'success');
-          await fetchEtudiants();
-          closeModal();
-        } else {
-          const errData = await response.json();
-          setError(JSON.stringify(errData) || "Erreur lors de l'inscription.");
-        }
-      }
-    } catch (err) {
-      setError("Erreur réseau détectée lors de l'enregistrement.");
-    }
+    const payload = {
+      cne: formData.cne,
+      nom: formData.nom,
+      prenom: formData.prenom,
+      email: formData.email,
+      filiere: formData.filiere,
+      semestre: formData.semestre,
+      type_diplome: formData.typeDiplome, // Correspond au nom dans votre BDD/Serializer
+      mot_de_passe: formData.motDePasse   // Si nécessaire pour la création
   };
+
+  try {
+      if (formData.id) {
+          // Modification (PUT)
+          const response = await authenticatedFetch(`http://127.0.0.1:8000/api/etudiants/${formData.id}/`, {
+              method: 'PUT',
+              body: JSON.stringify(payload) // 🟢 On envoie le payload filtré
+          });
+
+          if (response.ok) {
+              showNotif('Étudiant modifié avec succès', 'success');
+              await fetchEtudiants();
+              closeModal();
+          } else {
+              const errData = await response.json();
+              setError(JSON.stringify(errData));
+          }
+      } else {
+          // Inscription (POST)
+          const response = await authenticatedFetch('http://127.0.0.1:8000/api/etudiants/', {
+              method: 'POST',
+              body: JSON.stringify(payload) // 🟢 On envoie le payload filtré
+          });
+          // ... (suite du code)
+      }
+  } catch (err) {
+      setError("Erreur réseau détectée.");
+  }
+};
 
   const handleDelete = async (id) => {
     if (!window.confirm('Supprimer définitivement cet étudiant et son compte utilisateur ?')) return;

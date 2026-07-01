@@ -98,45 +98,38 @@ const EspaceEtudiant = () => {
   // Fonction pour générer le PDF connecté à l'API Django
   const handleGeneratePDF = async () => {
     try {
-      const token = localStorage.getItem('accessToken');
-      const cleanToken = token && token.startsWith('"{') ? JSON.parse(token) : token;
-  
-      // Mise à jour de l'URL vers le nouvel endpoint Django unifié
-      const response = await fetch('http://127.0.0.1:8000/api/etudiant/emploi-pdf/', {
-        method: 'POST', // ou GET selon ta configuration
-        headers: { 
-          'Content-Type': 'application/json',
-          ...(cleanToken ? { 'Authorization': `Bearer ${cleanToken}` } : {})
-        },
-        body: JSON.stringify({
-          filiere: etudiantData?.filiere,
-          semestre: etudiantData?.semestre
-        })
-      });
-  
-      if (response.ok) {
-        // 💡 FORCE LE TYPE DE BLOB EN APPLICATION/PDF UNIQUE
-        const blob = await response.blob();
-        const pdfBlob = new Blob([blob], { type: 'application/pdf' });
-        
-        const url = window.URL.createObjectURL(pdfBlob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `emploi_${etudiantData?.filiere || 'filiere'}_${etudiantData?.semestre || 'semestre'}.pdf`;
-        document.body.appendChild(a);
-        a.click();
-        
-        // Nettoyage de la mémoire
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(url);
-      } else {
-        alert("Erreur lors de la génération du PDF depuis le serveur.");
-      }
+        const token = localStorage.getItem('accessToken');
+        const cleanToken = token?.replace(/"/g, ''); // Nettoyage propre du token
+
+        const response = await fetch('http://127.0.0.1:8000/api/etudiant/emploi-pdf/', {
+            method: 'POST',
+            headers: { 
+                'Authorization': `Bearer ${cleanToken}`
+                // 🟢 ATTENTION : N'ajoutez pas 'Content-Type': 'application/json' 
+                // si vous n'envoyez pas de body spécifique. 
+            },
+            body: JSON.stringify({ 
+                /* vos données si besoin */ 
+            })
+        });
+
+        if (response.ok) {
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = "mon_emploi_du_temps.pdf";
+            document.body.appendChild(a);
+            a.click();
+            a.remove(); // Nettoyage
+        } else {
+            console.error("Erreur serveur:", await response.text());
+            alert("Erreur lors de la génération du PDF.");
+        }
     } catch (error) {
-      console.error("Erreur réseau lors de la génération du PDF:", error);
-      alert("Impossible de contacter le serveur pour générer le PDF");
+        console.error("Erreur réseau:", error);
     }
-  };
+};
   // Gestion dynamique des classes de styles
   const bgCard = darkMode ? 'bg-[rgb(24,27,29)]' : 'bg-white';
   const textPrimary = darkMode ? 'text-white' : 'text-gray-900';

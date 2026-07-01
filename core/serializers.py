@@ -62,7 +62,7 @@ class CoursSerializer(serializers.ModelSerializer):
 class UserShortSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['id', 'first_name', 'last_name', 'email']
+        fields = ['id', 'first_name', 'last_name', 'email', 'role']
 
 class EnseignantSerializer(serializers.ModelSerializer):
     user = UserShortSerializer(read_only=True)
@@ -106,13 +106,13 @@ class AffectationSerializer(serializers.ModelSerializer):
 class EtudiantSerializer(serializers.ModelSerializer):
     # Récupération des informations depuis le modèle User lié
     id = serializers.IntegerField(source='user.id', read_only=True)
-    email = serializers.EmailField(source='user.email')
-    nom = serializers.CharField(source='user.last_name')
-    prenom = serializers.CharField(source='user.first_name')
+    email = serializers.EmailField(source='user.email', read_only=True)
+    nom = serializers.CharField(source='user.last_name', read_only=True)
+    prenom = serializers.CharField(source='user.first_name', read_only=True)
     
     # 🟢 SOLUTION : On remplace 'filiere.code' par 'filiere.nom'
-    filiere = serializers.CharField(source='filiere.nom') 
-    typeDiplome = serializers.CharField(source='type_diplome')
+    filiere = serializers.CharField(source='filiere.nom', read_only=True) 
+    typeDiplome = serializers.CharField(source='type_diplome', read_only=True)
 
     class Meta:
         model = Etudiant
@@ -137,6 +137,28 @@ class EtudiantSerializer(serializers.ModelSerializer):
         
         etudiant = Etudiant.objects.create(user=user, filiere=filiere_obj, **validated_data)
         return etudiant
+
+    def update(self, instance, validated_data):
+        # 1. Mise à jour manuelle des données User (si présentes dans la requête)
+        # On accède aux données via le dictionnaire 'initial_data' du serializer
+        user_data = self.initial_data
+        if 'email' in user_data:
+            instance.user.email = user_data['email']
+        if 'nom' in user_data:
+            instance.user.last_name = user_data['nom']
+        if 'prenom' in user_data:
+            instance.user.first_name = user_data['prenom']
+        instance.user.save()
+
+        # 2. Mise à jour de la Filiere (si présente)
+        if 'filiere' in user_data:
+            from .models import Filiere
+            filiere_obj, _ = Filiere.objects.get_or_create(nom=user_data['filiere'])
+            instance.filiere = filiere_obj
+            instance.save()
+
+        # 3. Mise à jour automatique des champs restants (cne, semestre, etc.)
+        return super().update(instance, validated_data)
 
 
 class SeanceSerializer(serializers.ModelSerializer):

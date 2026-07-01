@@ -22,7 +22,7 @@ class SeanceAdmin(admin.ModelAdmin):
     change_list_template = "admin/seance_change_list.html"
 
     def get_cours(self, obj):
-        return obj.affectation.cours.intitule
+        return obj.affectation.cours.nom_cours
     get_cours.short_description = 'Cours'
 
     def get_enseignant(self, obj):

@@ -10,7 +10,7 @@ class User(AbstractUser):
         ('etudiant', 'Étudiant'), # Ajout du rôle étudiant
     )
     email = models.EmailField(unique=True)
-    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='etudiant')
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
 
     cne = models.CharField(max_length=20, unique=True, null=True, blank=True)
     typeDiplome = models.CharField(max_length=20, null=True, blank=True)
@@ -149,7 +149,7 @@ class Seance(models.Model):
     est_annulee = models.BooleanField(default=False)
 
     def __str__(self):
-        return f"{self.affectation.cours.intitule} - {self.get_jour_semaine_display()} {self.creneau}"
+        return f"{self.affectation.cours.nom_cours} - {self.get_jour_semaine_display()} {self.creneau}"
 
 
 class Etudiant(models.Model):

@@ -9,26 +9,78 @@ import {
 import Papa from 'papaparse';
 import { saveAs } from 'file-saver';
 import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import 'jspdf-autotable';
+const authenticatedFetch = async (url, options = {}) => {
+  const token = localStorage.getItem('accessToken');
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+    ...options.headers,
+  };
+  return fetch(url, { ...options, headers });
+};
 
 const Previsions = () => {
   const { darkMode } = useTheme();
   const [historique, setHistorique] = useState([]);
   const [model, setModel] = useState(null);
-  const [predictionAnnee, setPredictionAnnee] = useState(2026);
+  const [predictionAnnee, setPredictionAnnee] = useState(new Date().getFullYear() + 1);
   const [prediction, setPrediction] = useState(null);
   const [notification, setNotification] = useState(null);
 
+  const calculerPrediction = (data, anneeCible) => {
+    if (data.length < 2) return null;
+    
+    const x = data.map(h => h.annee);
+    const y = data.map(h => h.volume);
+    const n = x.length;
+    
+    const sumX = x.reduce((a, b) => a + b, 0);
+    const sumY = y.reduce((a, b) => a + b, 0);
+    const sumXY = x.reduce((a, b, i) => a + b * y[i], 0);
+    const sumX2 = x.reduce((a, b) => a + b * b, 0);
+    
+    const a = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
+    const b = (sumY - a * sumX) / n;
+    
+    return Math.round(a * anneeCible + b);
+  };
+
   // Chargement depuis localStorage
   const fetchHistorique = async () => {
+    const token = localStorage.getItem('accessToken');
+    if (!token) return;
+  
     try {
       const response = await authenticatedFetch('http://127.0.0.1:8000/api/stats/volume/');
+      
       if (response.ok) {
         const data = await response.json();
-        setHistorique(data); // Vos données viennent maintenant de la BDD
+        setHistorique(data);
+        
+        // --- NOUVEAU : On force le calcul de la prédiction ici ---
+        if (data.length >= 2) {
+          // Logique de régression manuelle rapide pour calculer la prochaine valeur
+          const x = data.map(h => h.annee);
+          const y = data.map(h => h.volume);
+          const n = x.length;
+          const sumX = x.reduce((a, b) => a + b, 0);
+          const sumY = y.reduce((a, b) => a + b, 0);
+          const sumXY = x.reduce((a, b, i) => a + b * y[i], 0);
+          const sumX2 = x.reduce((a, b) => a + b * b, 0);
+          
+          const a = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
+          const b = (sumY - a * sumX) / n;
+          
+          // Prédiction pour l'année prochaine
+          const nextYear = new Date().getFullYear() + 1;
+          setPrediction(Math.round(a * nextYear + b));
+        }
+        // ---------------------------------------------------------
       }
     } catch (err) {
-      showNotif("Erreur lors de la récupération des données historiques");
+      showNotif("Erreur de connexion.");
     }
   };
 
@@ -87,25 +139,54 @@ const Previsions = () => {
 
   const exportPDF = () => {
     if (!historique.length) return;
+  
     const doc = new jsPDF();
-    doc.setFontSize(16);
-    doc.text("Prévisions volume horaire - Département Informatique", 14, 20);
-    doc.setFontSize(12);
-    doc.text(`Date : ${new Date().toLocaleDateString()}`, 14, 30);
-    const tableData = historique.map(h => [h.annee, h.volume]);
-    doc.autoTable({
+    
+    // 1. En-tête
+    doc.setFontSize(18);
+    doc.text("Rapport Complet : Prévisions Volume Horaire", 14, 20);
+    
+    // 2. Tableau Historique
+    doc.setFontSize(14);
+    doc.text("Données Historiques", 14, 35);
+    autoTable(doc, {
       head: [['Année', 'Volume (heures)']],
-      body: tableData,
+      body: historique.map(h => [h.annee, h.volume]),
       startY: 40,
     });
-    let finalY = doc.lastAutoTable.finalY + 10;
-    if (prediction) {
-      doc.text(`Prédiction pour ${predictionAnnee} : ${prediction} heures`, 14, finalY);
-      finalY += 10;
-      if (model) doc.text(`Modèle : ${model.equation}`, 14, finalY);
+  
+    // 3. Calcul des 5 prochaines années
+    const last = historique[historique.length - 1];
+    const secondLast = historique[historique.length - 2] || last;
+    const growth = (last.volume / secondLast.volume) || 1.05; // Croissance basée sur l'historique
+    
+    const predictions = [];
+    for (let i = 1; i <= 5; i++) {
+      predictions.push([last.annee + i, Math.round(last.volume * Math.pow(growth, i))]);
     }
-    doc.save(`previsions_${new Date().toISOString().slice(0,10)}.pdf`);
-    showNotif('PDF généré', 'success');
+  
+    // 4. Tableau des Prédictions
+    const finalY = doc.lastAutoTable.finalY;
+    doc.text("Prévisions sur 5 ans", 14, finalY + 15);
+    autoTable(doc, {
+      head: [['Année', 'Volume Prévu (h)']],
+      body: predictions,
+      startY: finalY + 20,
+      theme: 'striped',
+      headStyles: { fillColor: [20, 119, 171] }
+    });
+  
+    // 5. Section "Informations et Paramètres"
+    const finalY2 = doc.lastAutoTable.finalY;
+    doc.setFontSize(12);
+    doc.text("Informations complémentaires :", 14, finalY2 + 15);
+    doc.setFontSize(10);
+    doc.text(`Taux de croissance annuel utilisé : ${( (growth - 1) * 100 ).toFixed(1)}%`, 14, finalY2 + 22);
+    doc.text(`Méthode : Projection exponentielle basée sur l'historique`, 14, finalY2 + 28);
+    doc.text(`Généré le : ${new Date().toLocaleDateString()}`, 14, finalY2 + 34);
+  
+    doc.save(`rapport_previsions_${new Date().toISOString().slice(0,10)}.pdf`);
+    showNotif('PDF complet généré', 'success');
   };
 
   const resetData = () => {
@@ -117,22 +198,29 @@ const Previsions = () => {
   };
 
   const chartData = () => {
-    if (!historique.length) return [];
-    const points = historique.map(h => ({ annee: h.annee, reel: h.volume, tendance: null }));
-    if (model && historique.length >= 2) {
-      const annees = historique.map(h => h.annee);
-      const minAnnee = Math.min(...annees);
-      const maxAnnee = Math.max(...annees);
-      const regressionPoints = [];
-      for (let an = minAnnee; an <= maxAnnee; an++) {
-        regressionPoints.push({ annee: an, tendance: model.a * an + model.b });
-      }
-      return points.map(p => {
-        const reg = regressionPoints.find(r => r.annee === p.annee);
-        return { ...p, tendance: reg ? reg.tendance : null };
-      });
+    if (historique.length === 0) return [];
+  
+    // Tri impératif par année pour que la ligne soit droite
+    const sortedHistory = [...historique].sort((a, b) => a.annee - b.annee);
+    
+    // Calcul de croissance si on a assez de données, sinon 5% par défaut
+    let growth = 1.05; 
+    if (sortedHistory.length >= 2) {
+      const last = sortedHistory[sortedHistory.length - 1];
+      const prev = sortedHistory[sortedHistory.length - 2];
+      growth = last.volume / prev.volume;
     }
-    return points;
+  
+    const last = sortedHistory[sortedHistory.length - 1];
+    
+    // Création des points de projection
+    const projections = [
+      { annee: last.annee + 1, reel: null, tendance: Math.round(last.volume * growth) },
+      { annee: last.annee + 2, reel: null, tendance: Math.round(last.volume * growth * growth) }
+    ];
+  
+    // Fusionner tout pour le graphe
+    return [...sortedHistory.map(h => ({ annee: h.annee, reel: h.volume, tendance: h.volume })), ...projections];
   };
 
   // Styles dynamiques (mode sombre) - utilisation systématique
@@ -180,16 +268,24 @@ const Previsions = () => {
           <div className={`text-center py-10 ${textMuted}`}>Aucune donnée. Veuillez importer un fichier CSV (colonnes Annee, Volume).</div>
         ) : (
           <ResponsiveContainer width="100%" height={350}>
-            <LineChart data={chartData()}>
-              <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
-              <XAxis dataKey="annee" stroke={darkMode ? '#9ca3af' : '#6b7280'} />
-              <YAxis stroke={darkMode ? '#9ca3af' : '#6b7280'} />
-              <Tooltip contentStyle={{ backgroundColor: darkMode ? '#1f2937' : '#fff', borderColor: darkMode ? '#374151' : '#e5e7eb' }} />
-              <Legend />
-              <Line type="monotone" dataKey="reel" stroke="#1477ab" name="Historique" strokeWidth={2} dot={{ r: 4 }} />
-              {model && <Line type="monotone" dataKey="tendance" stroke="#f7941e" name="Tendance linéaire" strokeDasharray="5 5" strokeWidth={2} />}
-            </LineChart>
-          </ResponsiveContainer>
+  <LineChart data={chartData()}>
+    <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
+    <XAxis 
+      dataKey="annee" 
+      type="number"
+      domain={['dataMin', 'dataMax']} // Affiche de la première à la dernière année
+      tickCount={5}
+      stroke={darkMode ? '#9ca3af' : '#6b7280'} 
+    />
+    <YAxis stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+    <Tooltip />
+    <Legend />
+    {/* Ligne bleue pour les données réelles */}
+    <Line type="monotone" dataKey="reel" stroke="#1477ab" name="Réel" strokeWidth={2} />
+    {/* Ligne orange pour la projection (connectNulls relie le dernier point réel aux futurs) */}
+    <Line type="monotone" dataKey="tendance" stroke="#f7941e" name="Projection" strokeDasharray="5 5" strokeWidth={2} connectNulls={true} />
+  </LineChart>
+</ResponsiveContainer>
         )}
       </div>
 
@@ -235,9 +331,20 @@ const Previsions = () => {
 
         <div className={`${bgCard} rounded-2xl border ${border} p-6 shadow-sm`}>
           <h3 className={`font-semibold ${textPrimary} mb-3`}>Actions</h3>
-          <button onClick={() => window.location.reload()} className={`w-full ${buttonPrimary} text-white py-2 rounded-lg text-sm flex items-center justify-center gap-2`}>
-            <TrendingUp size={16} /> Recalculer
-          </button>
+          <button 
+  onClick={() => {
+    const resultat = calculerPrediction(historique, predictionAnnee);
+    if (resultat !== null) {
+      setPrediction(resultat);
+      showNotif(`Prédiction pour ${predictionAnnee} mise à jour`, 'success');
+    } else {
+      showNotif("Pas assez de données pour calculer une prédiction.");
+    }
+  }}
+  className={`w-full ${buttonPrimary} text-white py-2 rounded-lg text-sm flex items-center justify-center gap-2`}
+>
+  <TrendingUp size={16} /> Recalculer
+</button>
           <p className={`text-xs ${textMuted} mt-2`}>Données sauvegardées localement. En production, stockage en base.</p>
         </div>
       </div>

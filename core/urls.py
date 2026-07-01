@@ -6,7 +6,7 @@ from .views import (
     CalendrierEnseignantView, StatsComparativesView, MonVolumeEnseignantView, 
     MesCoursEnseignantView, FiliereViewSet, DashboardStatsView, 
     CoursViewSet, EnseignantViewSet, ModuleViewSet, 
-    AffectationViewSet, EtudiantAdminViewSet, InscriptionEtudiantView, PrevisionViewSet, CalendrierEtudiantView, SalleViewSet
+    AffectationViewSet, EtudiantAdminViewSet,StatistiquesVolumeHoraire, InscriptionEtudiantView, PrevisionViewSet, CalendrierEtudiantView, SalleViewSet
 )
 
 # Initialize the automatic router
@@ -43,7 +43,7 @@ urlpatterns = [
     # Endpoints Frontend Étudiant
     path('etudiant/mon-espace/', EtudiantAdminViewSet.as_view({'get': 'mon_espace'}), name='etudiant-espace'),
     path('etudiant/emploi-du-temps/', EtudiantAdminViewSet.as_view({'get': 'emploi_du_temps'}), name='etudiant-emploi-du-temps'),
-
+    path('stats/volume/', StatistiquesVolumeHoraire.as_view(), name='stats-volume'),
     # 3. Inclusion du routeur
     path('', include(router.urls)),
 ]
